@@ -1,0 +1,519 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MONKEY FLIGHT 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#061526;color:white;font-family:Arial,sans-serif}
+canvas{display:block}
+#hud{position:absolute;inset:0;pointer-events:none}
+.top{display:flex;justify-content:space-between;padding:18px;gap:10px}
+.stat{background:#071a2bd9;border:1px solid #ffffff35;padding:12px 18px;border-radius:14px;font-weight:bold}
+.stat span{color:#ffd447}
+#center{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(440px,90%);text-align:center;background:#06192aee;border:1px solid #ffffff40;border-radius:24px;padding:28px;pointer-events:auto;box-shadow:0 15px 70px #0009}
+h1{font-size:38px;margin:5px;color:#ffcf3f;text-shadow:0 4px 15px #e98c00}
+h2{color:#ffcf3f}
+p{color:#c6d9e9;line-height:1.6}
+button{border:0;border-radius:12px;padding:13px 22px;font-size:16px;font-weight:bold;cursor:pointer;background:linear-gradient(135deg,#ffcf35,#ff8c22);color:#241300;margin:5px}
+button:hover{filter:brightness(1.15);transform:scale(1.04)}
+.secondary{background:#23455e;color:white}
+#shop{display:none;position:absolute;inset:5%;background:#06192af5;border:1px solid #ffffff44;border-radius:20px;padding:20px;overflow:auto;pointer-events:auto}
+#characters{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px}
+.char{background:#102b40;padding:14px;border-radius:15px;text-align:center;border:1px solid #ffffff25}
+.preview{font-size:45px}
+#message{font-size:24px;color:#ffcf3f}
+#mobile{position:absolute;bottom:22px;left:0;right:0;display:flex;justify-content:space-between;padding:0 25px;pointer-events:auto}
+#mobile button{width:65px;height:60px;background:#071a2bdd;color:white;border:1px solid #ffffff55;font-size:24px}
+#boost{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);pointer-events:auto}
+#boost button{background:#27a9ed;color:white}
+#pause{pointer-events:auto}
+#sound{pointer-events:auto}
+#tips{font-size:12px;color:#8fa9bd}
+@media(max-width:600px){h1{font-size:29px}.stat{padding:9px;font-size:12px}#center{padding:18px}}
+</style>
+</head>
+<body>
+<div id="hud">
+ <div class="top">
+  <div class="stat">🪙 <span id="coins">0</span></div>
+  <div class="stat">📏 <span id="distance">0</span> m</div>
+  <div class="stat">🏆 <span id="best">0</span></div>
+  <div>
+   <button id="pause" onclick="pauseGame()">Ⅱ</button>
+   <button id="sound" onclick="toggleSound()">🔊</button>
+  </div>
+ </div>
+ <div id="mobile">
+  <button onclick="move(-1)">◀</button>
+  <button onclick="move(1)">▶</button>
+ </div>
+ <div id="boost"><button onpointerdown="boost=true" onpointerup="boost=false" onpointerleave="boost=false">⚡ BOOST</button></div>
+</div>
+
+<div id="center">
+ <h1>🐵 MONKEY FLIGHT</h1>
+ <h2>3D ADVENTURE</h2>
+ <p>Fly through the jungle, collect coins, dodge obstacles, and unlock awesome monkeys!</p>
+ <p>🪙 Coins: <b id="menuCoins">0</b><br>🏆 Best: <b id="menuBest">0</b></p>
+ <button onclick="startGame()">🚀 START FLYING</button>
+ <button class="secondary" onclick="openShop()">🐵 MONKEY SHOP</button>
+ <p id="tips">WASD / ARROWS to steer • SPACE to boost • ESC to pause</p>
+</div>
+
+<div id="shop">
+ <h1>🐵 MONKEY SHOP</h1>
+ <p>Spend your coins to unlock new flying characters!</p>
+ <div id="characters"></div>
+ <br>
+ <button onclick="closeShop()">BACK</button>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const $=id=>document.getElementById(id);
+
+let scene,camera,renderer,clock;
+let player,monkeyParts=[];
+let objects=[],particles=[],wind=[];
+let playing=false,paused=false,boost=false;
+let coins=0,distance=0,speed=0.48,spawnTimer=0;
+let lane=0,targetX=0;
+let soundOn=true;
+let audio;
+let best=Number(localStorage.bestMonkey||0);
+let bank=Number(localStorage.monkeyCoins||0);
+let owned=JSON.parse(localStorage.monkeyOwned||'[0]');
+let selected=Number(localStorage.monkeySelected||0);
+
+const characters=[
+ {name:"Classic Monkey",color:0x98532a,price:0,emoji:"🐵"},
+ {name:"Golden Monkey",color:0xffbf20,price:100,emoji:"🐒"},
+ {name:"Blue Monkey",color:0x258bea,price:200,emoji:"🐵"},
+ {name:"Pink Monkey",color:0xff72a5,price:300,emoji:"🐵"},
+ {name:"Snow Monkey",color:0xe6edf3,price:450,emoji:"🐒"},
+ {name:"Red Monkey",color:0xd94332,price:600,emoji:"🐵"},
+ {name:"Green Monkey",color:0x31bd67,price:750,emoji:"🐒"},
+ {name:"Shadow Gorilla",color:0x282b36,price:1000,emoji:"🦍",gorilla:true},
+ {name:"Silver Gorilla",color:0x9ba8b7,price:1500,emoji:"🦍",gorilla:true},
+ {name:"Golden Gorilla",color:0xffc928,price:2500,emoji:"🦍",gorilla:true}
+];
+
+function init(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x79c8ed);
+ scene.fog=new THREE.Fog(0x91c9dd,35,150);
+ camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,300);
+ camera.position.set(0,5,11);
+ camera.lookAt(0,1,0);
+
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.shadowMap.enabled=true;
+ renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+ renderer.toneMapping=THREE.ACESFilmicToneMapping;
+ renderer.toneMappingExposure=1.15;
+ document.body.prepend(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xd9f5ff,0x344b23,2));
+ const sun=new THREE.DirectionalLight(0xfff3d2,3);
+ sun.position.set(-10,20,12);
+ sun.castShadow=true;
+ scene.add(sun);
+
+ const ground=new THREE.Mesh(
+  new THREE.PlaneGeometry(200,300),
+  new THREE.MeshStandardMaterial({color:0x386b37,roughness:1})
+ );
+ ground.rotation.x=-Math.PI/2;
+ ground.position.y=-3;
+ scene.add(ground);
+
+ // Jungle scenery
+ for(let i=0;i<85;i++){
+  let z=-Math.random()*160;
+  let side=Math.random()>.5?1:-1;
+  let x=side*(8+Math.random()*18);
+  createTree(x,z);
+ }
+ // Mountains
+ for(let i=0;i<15;i++){
+  const m=new THREE.Mesh(
+   new THREE.ConeGeometry(7+Math.random()*7,18+Math.random()*15,5),
+   new THREE.MeshStandardMaterial({color:0x577f78,flatShading:true})
+  );
+  m.position.set((Math.random()-.5)*90,-1,-70-Math.random()*90);
+  scene.add(m);
+ }
+
+ player=new THREE.Group();
+ scene.add(player);
+ createMonkey();
+ for(let i=0;i<45;i++)createWind();
+
+ clock=new THREE.Clock();
+ animate();
+ updateUI();
+}
+
+function createTree(x,z){
+ const g=new THREE.Group();
+ const trunk=new THREE.Mesh(
+  new THREE.CylinderGeometry(.35,.65,7,8),
+  new THREE.MeshStandardMaterial({color:0x65452b})
+ );
+ trunk.position.y=.5;
+ trunk.castShadow=true;
+ g.add(trunk);
+ for(let i=0;i<4;i++){
+  const leaves=new THREE.Mesh(
+   new THREE.SphereGeometry(2+Math.random()*1.5,9,8),
+   new THREE.MeshStandardMaterial({color:[0x216b39,0x318b40,0x174f30][i%3],roughness:1})
+  );
+  leaves.position.set((Math.random()-.5)*2,3+i*.8,(Math.random()-.5)*2);
+  leaves.scale.y=.8;
+  g.add(leaves);
+ }
+ g.position.set(x,-1,z);
+ scene.add(g);
+ objects.push({mesh:g,kind:"scenery",z});
+}
+
+function createMonkey(){
+ player.clear();
+ monkeyParts=[];
+ const c=characters[selected];
+ const fur=new THREE.MeshStandardMaterial({color:c.color,roughness:.82});
+ const dark=new THREE.MeshStandardMaterial({color:c.gorilla?0x141820:0x54301f,roughness:.8});
+ const skin=new THREE.MeshStandardMaterial({color:0xe9ae79,roughness:.9});
+ const eye=new THREE.MeshStandardMaterial({color:0x151515});
+ const white=new THREE.MeshStandardMaterial({color:0xffffff});
+ function ball(x,y,z,sx,sy,sz,mat,parent=player){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(1,20,16),mat);
+  m.position.set(x,y,z);m.scale.set(sx,sy,sz);
+  m.castShadow=true;parent.add(m);return m;
+ }
+ ball(0,0,0,.65,.8,.5,fur);
+ ball(0,.85,-.02,.7,.68,.65,fur);
+ // Face
+ ball(0,.7,.57,.47,.34,.22,skin);
+ ball(-.22,.96,.61,.09,.12,.07,white);
+ ball(.22,.96,.61,.09,.12,.07,white);
+ ball(-.22,.96,.68,.04,.07,.04,eye);
+ ball(.22,.96,.68,.04,.07,.04,eye);
+ ball(0,.72,.77,.16,.1,.07,dark);
+ ball(-.77,.88,0,.25,.25,.18,fur);
+ ball(.77,.88,0,.25,.25,.18,fur);
+
+ // Arms
+ for(let side of [-1,1]){
+  const arm=ball(side*.68,.1,0,.22,.58,.22,fur);
+  arm.rotation.z=side*.5;
+  monkeyParts.push(arm);
+  ball(side*.78,-.43,.1,.26,.2,.25,dark);
+  const leg=ball(side*.38,-.72,0,.23,.43,.24,fur);
+  leg.rotation.z=-side*.3;
+  monkeyParts.push(leg);
+ }
+ // Tail
+ const tail=new THREE.Group();
+ tail.position.set(0,-.5,-.45);
+ player.add(tail);
+ for(let i=0;i<7;i++){
+  const part=ball(0,-i*.17,-i*.04,.12-i*.009,.15,.13,fur,tail);
+  part.rotation.x=-.4;
+ }
+ ball(0,-1.1,-.3,.17,.17,.17,dark,tail);
+ monkeyParts.push(tail);
+
+ // Flying cape-like wind ribbons
+ const cape=new THREE.Mesh(
+  new THREE.ConeGeometry(.7,1.8,5),
+  new THREE.MeshStandardMaterial({color:c.color,transparent:true,opacity:.45,side:THREE.DoubleSide})
+ );
+ cape.rotation.x=Math.PI/2;
+ cape.position.set(0,-.1,-1.05);
+ player.add(cape);
+ player.userData.cape=cape;
+ player.position.set(0,2,2);
+}
+
+function createWind(){
+ const m=new THREE.Mesh(
+  new THREE.CylinderGeometry(.015,.035,1.7,5),
+  new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.35})
+ );
+ m.rotation.x=Math.PI/2;
+ m.position.set((Math.random()-.5)*13,Math.random()*8-1,-Math.random()*100);
+ scene.add(m);
+ wind.push(m);
+}
+
+function makeObstacle(){
+ const laneX=[-3,0,3][Math.floor(Math.random()*3)];
+ const type=Math.random();
+ let mesh;
+ if(type<.45){
+  mesh=new THREE.Mesh(
+   new THREE.BoxGeometry(1.7,2,1.4),
+   new THREE.MeshStandardMaterial({color:0x8b5330,roughness:.9})
+  );
+ }else if(type<.75){
+  mesh=new THREE.Mesh(
+   new THREE.TorusGeometry(1.1,.16,12,28),
+   new THREE.MeshStandardMaterial({color:0xffc43b,metalness:.5,roughness:.3})
+  );
+ }else{
+  mesh=new THREE.Mesh(
+   new THREE.SphereGeometry(.9,12,10),
+   new THREE.MeshStandardMaterial({color:0x7d8b99,roughness:.9})
+  );
+ }
+ mesh.position.set(laneX,Math.random()*3+1,-105);
+ mesh.castShadow=true;
+ scene.add(mesh);
+ objects.push({mesh,kind:type<.45?"obstacle":type<.75?"ring":"rock",z:-105});
+}
+
+function makeCoin(){
+ const x=[-3,0,3][Math.floor(Math.random()*3)];
+ const m=new THREE.Mesh(
+  new THREE.TorusGeometry(.35,.13,10,20),
+  new THREE.MeshStandardMaterial({color:0xffd32a,metalness:.8,roughness:.2,emissive:0x553300})
+ );
+ m.position.set(x,Math.random()*3+1,-105);
+ scene.add(m);
+ objects.push({mesh:m,kind:"coin",z:-105});
+}
+
+function move(dir){
+ if(!playing||paused)return;
+ lane=Math.max(-1,Math.min(1,lane+dir));
+ targetX=lane*3;
+}
+
+window.move=move;
+window.boost=false;
+
+function startGame(){
+ $("center").style.display="none";
+ $("shop").style.display="none";
+ objects.forEach(o=>scene.remove(o.mesh));
+ objects=[];
+ coins=0;distance=0;speed=.48;spawnTimer=0;lane=0;targetX=0;
+ player.position.set(0,2,2);
+ playing=true;paused=false;
+ updateUI();
+}
+
+function pauseGame(){
+ if(!playing)return;
+ paused=!paused;
+ $("message").textContent=paused?"PAUSED":"";
+ $("center").style.display=paused?"block":"none";
+ if(paused){
+  $("center").innerHTML='<h1>⏸ PAUSED</h1><p>Your adventure is waiting!</p><button onclick="resumeGame()">RESUME</button><button class="secondary" onclick="restartGame()">RESTART</button>';
+ }
+}
+window.pauseGame=pauseGame;
+
+function resumeGame(){
+ paused=false;
+ $("center").style.display="none";
+}
+window.resumeGame=resumeGame;
+
+function restartGame(){startGame()}
+window.restartGame=restartGame;
+
+function gameOver(){
+ playing=false;
+ boost=false;
+ if(Math.floor(distance)>best){
+  best=Math.floor(distance);
+  localStorage.bestMonkey=best;
+ }
+ bank+=coins;
+ localStorage.monkeyCoins=bank;
+ updateUI();
+ $("center").innerHTML=`
+ <h1>GAME OVER!</h1>
+ <div style="font-size:55px">🐵</div>
+ <h2>🪙 ${coins} coins collected</h2>
+ <p>Distance: ${Math.floor(distance)} meters<br>Best: ${best} meters</p>
+ <button onclick="startGame()">🔄 PLAY AGAIN</button>
+ <button class="secondary" onclick="openShop()">🐵 SHOP</button>`;
+ $("center").style.display="block";
+}
+
+function openShop(){
+ $("center").style.display="none";
+ $("shop").style.display="block";
+ renderShop();
+}
+window.openShop=openShop;
+
+function closeShop(){
+ $("shop").style.display="none";
+ $("center").style.display="block";
+ $("center").innerHTML=`
+ <h1>🐵 MONKEY FLIGHT</h1><h2>3D ADVENTURE</h2>
+ <p>Fly through the jungle, collect coins and unlock monkeys!</p>
+ <p>🪙 Coins: ${bank}<br>🏆 Best: ${best}</p>
+ <button onclick="startGame()">🚀 START FLYING</button>
+ <button class="secondary" onclick="openShop()">🐵 MONKEY SHOP</button>
+ <p id="tips">WASD / ARROWS to steer • SPACE to boost</p>`;
+}
+window.closeShop=closeShop;
+
+function renderShop(){
+ $("characters").innerHTML="";
+ characters.forEach((c,i)=>{
+  const div=document.createElement("div");
+  div.className="char";
+  const has=owned.includes(i);
+  div.innerHTML=`
+   <div class="preview">${c.emoji}</div>
+   <b>${c.name}</b>
+   <p>${c.gorilla?"POWERFUL GORILLA":"FAST FLYER"}</p>
+   <p>🪙 ${c.price}</p>
+   <button>${selected===i?"SELECTED":has?"SELECT":"UNLOCK"}</button>`;
+  div.querySelector("button").onclick=()=>{
+   if(!has){
+    if(bank<c.price){alert("Not enough coins! Keep flying to earn more.");return}
+    bank-=c.price;owned.push(i);
+   }
+   selected=i;
+   localStorage.monkeyOwned=JSON.stringify(owned);
+   localStorage.monkeySelected=selected;
+   localStorage.monkeyCoins=bank;
+   createMonkey();
+   renderShop();updateUI();
+  };
+  $("characters").appendChild(div);
+ });
+}
+window.closeShop=closeShop;
+
+function updateUI(){
+ $("coins").textContent=coins;
+ $("distance").textContent=Math.floor(distance);
+ $("best").textContent=best;
+ $("menuCoins").textContent=bank;
+ $("menuBest").textContent=best;
+}
+
+function toggleSound(){
+ soundOn=!soundOn;
+ $("sound").textContent=soundOn?"🔊":"🔇";
+}
+window.toggleSound=toggleSound;
+
+function playSound(freq=600){
+ if(!soundOn)return;
+ try{
+  audio??=new (window.AudioContext||window.webkitAudioContext)();
+  const osc=audio.createOscillator();
+  const gain=audio.createGain();
+  osc.frequency.value=freq;
+  gain.gain.value=.04;
+  osc.connect(gain);gain.connect(audio.destination);
+  osc.start();osc.stop(audio.currentTime+.09);
+ }catch(e){}
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.04);
+ if(playing&&!paused){
+  let fast=boost?1.8:1;
+  speed=Math.min(.48+distance*.00025,.95);
+  distance+=speed*fast*dt*15;
+  player.position.x+=(targetX-player.position.x)*dt*7;
+  player.position.y=2+Math.sin(distance*.08)*.25+(boost?.6:0);
+  player.rotation.z=-(targetX-player.position.x)*.08;
+  player.rotation.x=Math.sin(distance*.1)*.05;
+
+  monkeyParts.forEach((p,i)=>{
+   if(i<4)p.rotation.z=Math.sin(distance*.3+i)*.65;
+   else if(i===4)p.rotation.x=Math.sin(distance*.3)*.35;
+  });
+  player.userData.cape.scale.y=boost?1.4:1;
+
+  spawnTimer+=dt;
+  if(spawnTimer>Math.max(.35,1.15-distance*.0004)){
+   spawnTimer=0;
+   if(Math.random()<.65)makeObstacle();
+   else makeCoin();
+   if(Math.random()<.7)makeCoin();
+  }
+
+  for(let i=objects.length-1;i>=0;i--){
+   const o=objects[i];
+   if(o.kind==="scenery"){
+    o.mesh.position.z+=speed*fast*dt*15;
+    if(o.mesh.position.z>25){scene.remove(o.mesh);objects.splice(i,1)}
+    continue;
+   }
+   o.mesh.position.z+=speed*fast*dt*15;
+   o.mesh.rotation.y+=dt*2;
+   const dx=Math.abs(o.mesh.position.x-player.position.x);
+   const dy=Math.abs(o.mesh.position.y-player.position.y);
+   if(o.mesh.position.z>0&&o.mesh.position.z<4&&dx<1.25&&dy<1.4){
+    if(o.kind==="coin"){
+     coins+=10;
+     playSound(850);
+     scene.remove(o.mesh);objects.splice(i,1);
+     continue;
+    }else if(o.kind==="ring"){
+     // Rings are bonus flight targets.
+     coins+=5;
+     scene.remove(o.mesh);objects.splice(i,1);
+     continue;
+    }else{
+     gameOver();break;
+    }
+   }
+   if(o.mesh.position.z>15){
+    scene.remove(o.mesh);objects.splice(i,1);
+   }
+  }
+
+  wind.forEach(w=>{
+   w.position.z+=speed*fast*dt*20;
+   if(w.position.z>10){
+    w.position.z=-100;
+    w.position.x=(Math.random()-.5)*15;
+    w.position.y=Math.random()*8;
+   }
+  });
+
+  camera.position.x+=(player.position.x*.25-camera.position.x)*dt*2;
+  camera.position.y+=(player.position.y+3-camera.position.y)*dt*2;
+  camera.lookAt(player.position.x,1.5,-3);
+  updateUI();
+ }
+ renderer.render(scene,camera);
+}
+
+addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a")move(-1);
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d")move(1);
+ if(e.code==="Space"){boost=true;e.preventDefault()}
+ if(e.key==="Escape"&&playing)pauseGame();
+});
+addEventListener("keyup",e=>{if(e.code==="Space")boost=false});
+addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+
+init();
+</script>
+</body>
+</html>
